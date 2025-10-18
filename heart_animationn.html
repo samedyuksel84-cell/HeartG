@@ -1,0 +1,332 @@
+<!DOCTYPE HTML>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Kalp Animasyonu</title>
+    <style>
+        html, body {
+            height: 100%;
+            padding: 0;
+            margin: 0;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        .box {
+            width: 100%;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: flex;
+            flex-direction: column;
+        }
+
+        canvas {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+        }
+
+        #pinkboard {
+            position: relative;
+            margin: auto;
+            height: 500px;
+            width: 500px;
+            animation: animate 1.3s infinite;
+        }
+
+        #pinkboard:before, #pinkboard:after {
+            content: '';
+            position: absolute;
+            background: #FF5CA4;
+            width: 100px;
+            height: 160px;
+            border-top-left-radius: 50px;
+            border-top-right-radius: 50px;
+        }
+
+        #pinkboard:before {
+            left: 100px;
+            transform: rotate(-45deg);
+            transform-origin: 0 100%;
+            box-shadow: 0 14px 28px rgba(0,0,0,0.25),
+                       0 10px 10px rgba(0,0,0,0.22);
+        }
+
+        #pinkboard:after {
+            left: 0;
+            transform: rotate(45deg);
+            transform-origin: 100% 100%;
+        }
+
+        @keyframes animate {
+            0% { transform: scale(1); }
+            30% { transform: scale(.8); }
+            60% { transform: scale(1.2); }
+            100% { transform: scale(1); }
+        }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <canvas id="pinkboard"></canvas>
+    </div>
+    <script>
+        const settings = {
+            particles: {
+                length: 2000,    // maksimum parçacık sayısı
+                duration: 2,     // parçacık süresi (saniye)
+                velocity: 100,   // parçacık hızı (piksel/saniye)
+                effect: -1.3,    // efekt çarpanı
+                size: 13,        // parçacık boyutu (piksel)
+            },
+        };
+
+        // RequestAnimationFrame polyfill
+        (function() {
+            let lastTime = 0;
+            const vendors = ['ms', 'moz', 'webkit', 'o'];
+            
+            for(let x = 0; x < vendors.length && !window.requestAnimationFrame; ++x) {
+                window.requestAnimationFrame = window[vendors[x]+'RequestAnimationFrame'];
+                window.cancelAnimationFrame = window[vendors[x]+'CancelAnimationFrame'] || 
+                                           window[vendors[x]+'CancelRequestAnimationFrame'];
+            }
+            
+            if (!window.requestAnimationFrame) {
+                window.requestAnimationFrame = function(callback) {
+                    const currTime = new Date().getTime();
+                    const timeToCall = Math.max(0, 16 - (currTime - lastTime));
+                    const id = window.setTimeout(function() { callback(currTime + timeToCall); }, timeToCall);
+                    lastTime = currTime + timeToCall;
+                    return id;
+                };
+            }
+            
+            if (!window.cancelAnimationFrame) {
+                window.cancelAnimationFrame = function(id) {
+                    clearTimeout(id);
+                };
+            }
+        }());
+
+        // Point sınıfı
+        class Point {
+            constructor(x = 0, y = 0) {
+                this.x = x;
+                this.y = y;
+            }
+
+            clone() {
+                return new Point(this.x, this.y);
+            }
+
+            length(length) {
+                if (typeof length === 'undefined') {
+                    return Math.sqrt(this.x * this.x + this.y * this.y);
+                }
+                this.normalize();
+                this.x *= length;
+                this.y *= length;
+                return this;
+            }
+
+            normalize() {
+                const length = this.length();
+                this.x /= length;
+                this.y /= length;
+                return this;
+            }
+        }
+
+        // Particle sınıfı
+        class Particle {
+            constructor() {
+                this.position = new Point();
+                this.velocity = new Point();
+                this.acceleration = new Point();
+                this.age = 0;
+            }
+
+            initialize(x, y, dx, dy) {
+                this.position.x = x;
+                this.position.y = y;
+                this.velocity.x = dx;
+                this.velocity.y = dy;
+                this.acceleration.x = dx * settings.particles.effect;
+                this.acceleration.y = dy * settings.particles.effect;
+                this.age = 0;
+            }
+
+            update(deltaTime) {
+                this.position.x += this.velocity.x * deltaTime;
+                this.position.y += this.velocity.y * deltaTime;
+                this.velocity.x += this.acceleration.x * deltaTime;
+                this.velocity.y += this.acceleration.y * deltaTime;
+                this.age += deltaTime;
+            }
+
+            draw(context, image) {
+                function ease(t) {
+                    return (--t) * t * t + 1;
+                }
+                const size = image.width * ease(this.age / settings.particles.duration);
+                context.globalAlpha = 1 - this.age / settings.particles.duration;
+                context.drawImage(image, this.position.x - size / 2, this.position.y - size / 2, size, size);
+            }
+        }
+
+        // ParticlePool sınıfı
+        class ParticlePool {
+            constructor(length) {
+                this.particles = new Array(length).fill(null).map(() => new Particle());
+                this.firstActive = 0;
+                this.firstFree = 0;
+                this.duration = settings.particles.duration;
+            }
+
+            add(x, y, dx, dy) {
+                this.particles[this.firstFree].initialize(x, y, dx, dy);
+
+                this.firstFree++;
+                if (this.firstFree === this.particles.length) this.firstFree = 0;
+                if (this.firstActive === this.firstFree) this.firstActive++;
+                if (this.firstActive === this.particles.length) this.firstActive = 0;
+            }
+
+            update(deltaTime) {
+                let i;
+
+                if (this.firstActive < this.firstFree) {
+                    for (i = this.firstActive; i < this.firstFree; i++) {
+                        this.particles[i].update(deltaTime);
+                    }
+                }
+                if (this.firstFree < this.firstActive) {
+                    for (i = this.firstActive; i < this.particles.length; i++) {
+                        this.particles[i].update(deltaTime);
+                    }
+                    for (i = 0; i < this.firstFree; i++) {
+                        this.particles[i].update(deltaTime);
+                    }
+                }
+
+                while (this.particles[this.firstActive].age >= this.duration && this.firstActive !== this.firstFree) {
+                    this.firstActive++;
+                    if (this.firstActive === this.particles.length) this.firstActive = 0;
+                }
+            }
+
+            draw(context, image) {
+                if (this.firstActive < this.firstFree) {
+                    for (let i = this.firstActive; i < this.firstFree; i++) {
+                        this.particles[i].draw(context, image);
+                    }
+                }
+                if (this.firstFree < this.firstActive) {
+                    for (let i = this.firstActive; i < this.particles.length; i++) {
+                        this.particles[i].draw(context, image);
+                    }
+                    for (let i = 0; i < this.firstFree; i++) {
+                        this.particles[i].draw(context, image);
+                    }
+                }
+            }
+        }
+
+        // Ana uygulama
+        (function(canvas) {
+            const context = canvas.getContext('2d');
+            const particles = new ParticlePool(settings.particles.length);
+            const particleRate = settings.particles.length / settings.particles.duration; // particles/sec
+            let time;
+
+            // Kalp üzerinde -PI <= t <= PI arasında nokta al
+            function pointOnHeart(t) {
+                return new Point(
+                    160 * Math.pow(Math.sin(t), 3),
+                    130 * Math.cos(t) - 50 * Math.cos(2 * t) - 20 * Math.cos(3 * t) - 10 * Math.cos(4 * t) + 25
+                );
+            }
+
+            // Parçacık görüntüsünü oluştur
+            const image = (() => {
+                const canvas = document.createElement('canvas');
+                const context = canvas.getContext('2d');
+                canvas.width = settings.particles.size;
+                canvas.height = settings.particles.size;
+
+                // Yardımcı fonksiyon - yolu oluştur
+                function to(t) {
+                    const point = pointOnHeart(t);
+                    point.x = settings.particles.size / 2 + point.x * settings.particles.size / 350;
+                    point.y = settings.particles.size / 2 - point.y * settings.particles.size / 350;
+                    return point;
+                }
+
+                // Kalp yolunu çiz
+                context.beginPath();
+                let t = -Math.PI;
+                let point = to(t);
+                context.moveTo(point.x, point.y);
+                while (t < Math.PI) {
+                    t += 0.01;
+                    point = to(t);
+                    context.lineTo(point.x, point.y);
+                }
+                context.closePath();
+                context.fillStyle = '#FF5CA4';
+                context.fill();
+
+                // Görüntüyü oluştur
+                const image = new Image();
+                image.src = canvas.toDataURL();
+                return image;
+            })();
+
+            // Render fonksiyonu
+            function render() {
+                requestAnimationFrame(render);
+
+                // Zamanı güncelle
+                const newTime = new Date().getTime() / 1000;
+                const deltaTime = newTime - (time || newTime);
+                time = newTime;
+
+                // Canvas'ı temizle
+                context.clearRect(0, 0, canvas.width, canvas.height);
+
+                // Yeni parçacıklar oluştur
+                const amount = particleRate * deltaTime;
+                for (let i = 0; i < amount; i++) {
+                    const pos = pointOnHeart(Math.PI - 2 * Math.PI * Math.random());
+                    const dir = pos.clone().length(settings.particles.velocity);
+                    particles.add(canvas.width / 2 + pos.x, canvas.height / 2 - pos.y, dir.x, -dir.y);
+                }
+
+                // Parçacıkları güncelle ve çiz
+                particles.update(deltaTime);
+                particles.draw(context, image);
+            }
+
+            // Canvas boyutunu ayarla
+            function onResize() {
+                canvas.width = canvas.clientWidth;
+                canvas.height = canvas.clientHeight;
+            }
+            window.onresize = onResize;
+
+            // Render işlemini başlat
+            setTimeout(() => {
+                onResize();
+                render();
+            }, 10);
+        })(document.getElementById('pinkboard'));
+    </script>
+</body>
+</html>
